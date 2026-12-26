@@ -485,6 +485,20 @@ function spriteTexture(){
   const tex=new THREE.CanvasTexture(c); return tex;
 }
 const positions=new Float32Array(SHAPES[0]);
+/* per-particle morph character: stagger delay, explosion direction, swirl amount */
+const pDelay=new Float32Array(COUNT), pDir=new Float32Array(COUNT*3), pSwirl=new Float32Array(COUNT);
+for(let i=0;i<COUNT;i++){
+  pDelay[i]=Math.random()*0.45;
+  const a=Math.random()*Math.PI*2, b=Math.acos(rand(-1,1)), m=rand(.65,1.35);
+  pDir[i*3]=Math.sin(b)*Math.cos(a)*m;
+  pDir[i*3+1]=Math.cos(b)*m*.8;
+  pDir[i*3+2]=Math.sin(b)*Math.sin(a)*m;
+  pSwirl[i]=rand(.55,1.25);
+  /* gentle intro: start slightly dispersed, assemble into rocket over ~1.5s */
+  positions[i*3]  +=pDir[i*3]*1.35;
+  positions[i*3+1]+=pDir[i*3+1]*1.35;
+  positions[i*3+2]+=pDir[i*3+2]*1.35;
+}
 const colors=new Float32Array(COUNT*3);
 const palette=[
   new THREE.Color(0xf5b942), new THREE.Color(0xffc766), new THREE.Color(0xff8a3d),
@@ -528,14 +542,106 @@ scene.add(group);
   scene.add(new THREE.Points(g,m));
 })();
 
-/* ---------- morph + interaction ---------- */
-let target=SHAPES[0], shapeIndex=0;
+/* ---------- cinematic scroll-driven morph ---------- */
+/* Morph position is a continuous float 0..4 driven by scroll between
+   section centres, then damped, so even a fast scroll / dot jump plays
+   out as a ~2.2s disperse -> swirl -> reassemble transition instead of
+   teleporting between shapes. */
+let shapeIndex=0;
 const sideX=[3.4,-3.7,3.7,-3.5,3.4];
+const shapeSections=[].slice.call(document.querySelectorAll('section[data-shape]'));
+let sectionCentres=[];
+function measureSections(){
+  sectionCentres=shapeSections.map(s=>{
+    const r=s.getBoundingClientRect();
+    return r.top+window.scrollY+r.height/2;
+  });
+}
+function scrollMorphPos(){
+  if(!sectionCentres.length)measureSections();
+  const vc=window.scrollY+window.innerHeight/2;
+  if(vc<=sectionCentres[0])return 0;
+  const last=sectionCentres.length-1;
+  if(vc>=sectionCentres[last])return last;
+  for(let i=0;i<last;i++){
+    if(vc<sectionCentres[i+1]){
+      return i+(vc-sectionCentres[i])/(sectionCentres[i+1]-sectionCentres[i]);
+    }
+  }
+  return last;
+}
+let morphPos=(reduced||window.scrollY>10)?scrollMorphPos():0; /* displayed (damped) */
+if(morphPos>0){ /* reload mid-page: start assembled in the right shape */
+  const seg0=Math.min(SHAPES.length-2,Math.floor(morphPos)), t0=morphPos-seg0;
+  for(let i=0;i<positions.length;i++)positions[i]=SHAPES[seg0][i]+(SHAPES[seg0+1][i]-SHAPES[seg0][i])*t0;
+}
+let morphTargetPos=morphPos;                  /* where scroll wants us */
+const introStart=performance.now();
 window.__setShape=function(i){
-  if(i===shapeIndex && target===SHAPES[i]) return;
-  shapeIndex=i; target=SHAPES[i];
-  if(reduced){ positions.set(target); geo.attributes.position.needsUpdate=true; }
+  /* Scroll position is the source of truth; this only nudges the target
+     for dot/nav jumps and snaps under reduced-motion. */
+  shapeIndex=i;
+  if(reduced){
+    morphPos=morphTargetPos=i;
+    positions.set(SHAPES[i]);
+    geo.attributes.position.needsUpdate=true;
+  }
 };
+const clamp01=v=>v<0?0:v>1?1:v;
+const smoother=v=>{v=clamp01(v);return v*v*v*(v*(v*6-15)+10);};
+function updateMorph(dt){
+  morphTargetPos=scrollMorphPos();
+  if(reduced){
+    const i=Math.round(morphTargetPos);
+    if(i!==shapeIndex){shapeIndex=i;positions.set(SHAPES[i]);geo.attributes.position.needsUpdate=true;}
+    morphPos=i;
+    return 0;
+  }
+  /* damp toward scroll position: ~2.2s to fully settle after a jump */
+  const rate=1-Math.exp(-dt*2.1);
+  morphPos+=(morphTargetPos-morphPos)*rate;
+  if(Math.abs(morphTargetPos-morphPos)<0.0004)morphPos=morphTargetPos;
+
+  const seg=Math.min(SHAPES.length-2,Math.max(0,Math.floor(morphPos)));
+  const t=clamp01(morphPos-seg);
+  shapeIndex=t>.5?seg+1:seg;
+  const A=SHAPES[seg], B=SHAPES[seg+1];
+  const introT=clamp01((performance.now()-introStart)/1500);
+  const introWeight=(1-introT)*(1-Math.min(1,morphPos));
+  const spread=Math.sin(Math.PI*t);            /* 0 at shapes, 1 mid-morph */
+  const damp=1-Math.pow(0.94,Math.min(3,dt*60)); /* ~0.06/frame at 60fps */
+
+  for(let i=0;i<COUNT;i++){
+    const i3=i*3;
+    /* per-particle stagger: delay 0..0.45, own eased local progress */
+    const local=clamp01((t-pDelay[i])/0.55);
+    const e=smoother(local);
+    let x=A[i3]  +(B[i3]  -A[i3])  *e;
+    let y=A[i3+1]+(B[i3+1]-A[i3+1])*e;
+    let z=A[i3+2]+(B[i3+2]-A[i3+2])*e;
+    /* mid-morph explosion: cloud visibly spreads apart, then reassembles */
+    const boom=Math.sin(Math.PI*local)*1.8;
+    x+=pDir[i3]*boom; y+=pDir[i3+1]*boom; z+=pDir[i3+2]*boom;
+    /* swirl around Y while dispersed */
+    const ang=spread*0.85*pSwirl[i];
+    if(ang>0.001){
+      const ca=Math.cos(ang), sa=Math.sin(ang);
+      const rx=x*ca+z*sa, rz=-x*sa+z*ca;
+      x=rx; z=rz;
+    }
+    /* intro assemble (rocket only, fades out once scrolling) */
+    if(introWeight>0){
+      const ie=smoother(clamp01((introT-pDelay[i]*0.6)/0.73));
+      const off=(1-ie)*1.35*introWeight/(1-introT||1)*(1-introT);
+      x+=pDir[i3]*off; y+=pDir[i3+1]*off; z+=pDir[i3+2]*off;
+    }
+    positions[i3]  +=(x-positions[i3])  *damp;
+    positions[i3+1]+=(y-positions[i3+1])*damp;
+    positions[i3+2]+=(z-positions[i3+2])*damp;
+  }
+  geo.attributes.position.needsUpdate=true;
+  return spread;
+}
 let mx=0,my=0,tx=0,ty=0;
 window.addEventListener('mousemove',e=>{
   tx=(e.clientX/innerWidth-.5)*2; ty=(e.clientY/innerHeight-.5)*2;
@@ -551,24 +657,24 @@ function layout(){
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth,innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.75));
+  measureSections();
 }
 window.addEventListener('resize',layout);
+window.addEventListener('load',measureSections);
 layout();
 
 const clock=new THREE.Clock();
 function tick(){
   requestAnimationFrame(tick);
-  const t=clock.getElapsedTime();
-  // morph lerp
-  if(!reduced){
-    const k=.038;
-    for(let i=0;i<positions.length;i++){
-      positions[i]+=(target[i]-positions[i])*k;
-    }
-    geo.attributes.position.needsUpdate=true;
-  }
-  // side placement per section (desktop), centred on mobile
-  const wantX=innerWidth<900?0:sideX[shapeIndex];
+  const dt=Math.min(clock.getDelta(),0.05);
+  const t=clock.elapsedTime;
+  /* cinematic morph: disperse -> swirl -> reassemble, scroll-driven */
+  const spread=updateMorph(dt);
+  /* side placement interpolates with morph progress (desktop), centred mobile */
+  const seg=Math.min(sideX.length-2,Math.max(0,Math.floor(morphPos)));
+  const segT=clamp01(morphPos-seg);
+  const sideNow=sideX[seg]+(sideX[seg+1]-sideX[seg])*smoother(segT);
+  const wantX=innerWidth<900?0:sideNow;
   const wantY=innerWidth<900?1.15:0;
   group.position.x+=(wantX-group.position.x)*.045;
   group.position.y+=(wantY-group.position.y)*.045;
@@ -578,9 +684,11 @@ function tick(){
   if(!reduced){
     group.rotation.y=t*.16+mx*.35;
     group.rotation.x=Math.sin(t*.22)*.10+my*.18;
-    group.rotation.z=(shapeIndex===0?-.12:0)+Math.sin(t*.18)*.03;
+    group.rotation.z=-.12*(1-Math.min(1,morphPos))+Math.sin(t*.18)*.03;
     cloud.position.y=Math.sin(t*.8)*.14;
-    mat.size=.085+Math.sin(t*2.1)*.008;
+    /* size + opacity pulse while the cloud is dispersed mid-morph */
+    mat.size=.085+Math.sin(t*2.1)*.008+spread*.038;
+    mat.opacity=Math.min(1,.9+spread*.1);
   }
   mx+=(tx-mx)*.045; my+=(ty-my)*.045;
   camera.position.x=mx*1.15;
