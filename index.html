@@ -454,7 +454,7 @@ renderer.setSize(innerWidth,innerHeight);
 renderer.shadowMap.enabled=true;
 renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure=1.05;
+renderer.toneMappingExposure=1.12;
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 holder.appendChild(renderer.domElement);
 
@@ -466,22 +466,23 @@ scene.environment=pmrem.fromScene(new RoomEnvironment(),.04).texture;
 const camera=new THREE.PerspectiveCamera(42,innerWidth/innerHeight,.1,100);
 
 /* lights — soft studio */
-scene.add(new THREE.HemisphereLight(0xffffff,0xd8d8cc,.75));
-const key=new THREE.DirectionalLight(0xffffff,2.4);
+scene.add(new THREE.HemisphereLight(0xffffff,0xe2e2d4,1.05));
+const key=new THREE.DirectionalLight(0xffffff,1.95);
 key.position.set(7,13,8); key.castShadow=true;
 key.shadow.mapSize.set(2048,2048);
-key.shadow.camera.left=-12;key.shadow.camera.right=12;key.shadow.camera.top=10;key.shadow.camera.bottom=-6;
-key.shadow.camera.near=2;key.shadow.camera.far=34;key.shadow.bias=-0.0004;key.shadow.radius=6;
+key.shadow.camera.left=-9;key.shadow.camera.right=9;key.shadow.camera.top=7;key.shadow.camera.bottom=-5;
+key.shadow.camera.near=2;key.shadow.camera.far=34;key.shadow.bias=-0.0003;key.shadow.normalBias=.03;key.shadow.radius=14;
 scene.add(key);
 const rim=new THREE.DirectionalLight(0x9fe8cf,1.15); rim.position.set(-10,6,-9); scene.add(rim);
 const fill=new THREE.PointLight(0xfff2dd,26,40,1.8); fill.position.set(-8,4,10); scene.add(fill);
+const warm=new THREE.PointLight(0xffd9a0,20,16,1.7); warm.position.set(0,2.2,4.5); scene.add(warm);
 
 /* ground */
 const ground=new THREE.Mesh(new THREE.CircleGeometry(30,64),
-  new THREE.MeshStandardMaterial({color:0xe4e4dc,roughness:.95,metalness:0}));
+  new THREE.MeshStandardMaterial({color:0xecece3,roughness:.95,metalness:0}));
 ground.rotation.x=-Math.PI/2; ground.position.y=-2.05; ground.receiveShadow=true; scene.add(ground);
 const disc=new THREE.Mesh(new THREE.CircleGeometry(10.6,72),
-  new THREE.MeshStandardMaterial({color:0xdeded4,roughness:.9,metalness:0}));
+  new THREE.MeshStandardMaterial({color:0xe5e5d9,roughness:.9,metalness:0}));
 disc.rotation.x=-Math.PI/2; disc.position.y=-2.04; disc.receiveShadow=true; scene.add(disc);
 const ringLine=new THREE.Mesh(new THREE.RingGeometry(10.55,10.68,96),
   new THREE.MeshBasicMaterial({color:0x0e9f7a,transparent:true,opacity:.35,side:THREE.DoubleSide}));
@@ -489,8 +490,8 @@ ringLine.rotation.x=-Math.PI/2; ringLine.position.y=-2.03; scene.add(ringLine);
 
 const M={
   std:(c,r=.45,m=0)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m}),
-  phys:(c,r=.2)=>new THREE.MeshPhysicalMaterial({color:c,roughness:r,metalness:0,clearcoat:.9,clearcoatRoughness:.18}),
-  gold:new THREE.MeshStandardMaterial({color:0xd9a83c,roughness:.24,metalness:1}),
+  phys:(c,r=.2)=>new THREE.MeshPhysicalMaterial({color:c,roughness:r,metalness:0,clearcoat:1,clearcoatRoughness:.12,envMapIntensity:1.15}),
+  gold:new THREE.MeshStandardMaterial({color:0xd4af37,roughness:.28,metalness:.9,envMapIntensity:1.7}),
   black:new THREE.MeshStandardMaterial({color:0x141414,roughness:.38,metalness:.25}),
   emerald:new THREE.MeshPhysicalMaterial({color:0x0e9f7a,roughness:.22,metalness:.1,clearcoat:.8,flatShading:true}),
 };
@@ -503,7 +504,7 @@ function edges(o,color=0x1a1a1a,op=.28){
 
 /* 1 — Projects: stacked rounded slabs */
 function buildProjects(){
-  const g=new THREE.Group(), cols=[0xf3c6da,0xf7dd8e,0xbfe9d4];
+  const g=new THREE.Group(), cols=[0xf49ac1,0xf6c945,0x7fd8b2];
   cols.forEach((c,i)=>{
     const s=edges(mesh(new RoundedBoxGeometry(2.35,.34,1.7,4,.09),M.phys(c,.32),0,-.52+i*.56,0));
     s.rotation.y=[-.34,.16,-.08][i]; s.rotation.z=[.03,-.02,.015][i]; g.add(s);
@@ -515,14 +516,22 @@ function buildProjects(){
 /* 2 — Skills: wireframe + emerald core */
 function buildSkills(){
   const g=new THREE.Group();
-  const wire=new THREE.LineSegments(
-    new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(1.18,1)),
-    new THREE.LineBasicMaterial({color:0x181818,transparent:true,opacity:.75}));
-  wire.name='spin'; g.add(wire);
-  const core=mesh(new THREE.IcosahedronGeometry(.66,0),M.emerald); core.name='core'; g.add(core);
+  const wire=new THREE.Group(); wire.name='spin';
+  const eg=new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(1.38,0));
+  const pos=eg.attributes.position, up=new THREE.Vector3(0,1,0);
+  for(let i=0;i<pos.count;i+=2){
+    const a=new THREE.Vector3().fromBufferAttribute(pos,i), b=new THREE.Vector3().fromBufferAttribute(pos,i+1);
+    const dir=b.clone().sub(a), len=dir.length();
+    const tube=mesh(new THREE.CylinderGeometry(.028,.028,len,10),M.black);
+    tube.position.copy(a).add(b).multiplyScalar(.5);
+    tube.quaternion.setFromUnitVectors(up,dir.normalize()); wire.add(tube);
+    wire.add(mesh(new THREE.SphereGeometry(.05,14,14),M.gold,a.x,a.y,a.z));
+  }
+  g.add(wire);
+  const core=mesh(new THREE.IcosahedronGeometry(.74,0),M.emerald); core.name='core'; g.add(core);
   for(let i=0;i<7;i++){
     const a=i/7*Math.PI*2;
-    g.add(mesh(new THREE.SphereGeometry(.075,20,20),i%2?M.black:M.gold,Math.cos(a)*1.32,Math.sin(a*2)*.5,Math.sin(a)*1.32));
+    g.add(mesh(new THREE.SphereGeometry(.075,20,20),i%2?M.black:M.gold,Math.cos(a)*1.52,Math.sin(a*2)*.55,Math.sin(a)*1.52));
   }
   return g;
 }
@@ -533,9 +542,9 @@ function buildBook(){
   for(let i=0;i<6;i++) g.add(mesh(new THREE.BoxGeometry(.02,1.8,.012),M.std(0xd9d9d2,.9),.78,0,-.13+i*.052));
   const back=mesh(new RoundedBoxGeometry(1.52,2.05,.09,3,.04),M.std(0x16213a,.42),0,0,-.22); g.add(back);
   const hinge=new THREE.Group(); hinge.position.set(-.76,0,.2); hinge.rotation.y=-.42;
-  const front=edges(mesh(new RoundedBoxGeometry(1.52,2.05,.09,3,.04),M.phys(0xfbfaf5,.3),.76,0,0)); hinge.add(front);
+  const front=edges(mesh(new RoundedBoxGeometry(1.52,2.05,.09,3,.04),M.phys(0x16213a,.28),.76,0,0)); hinge.add(front);
   const band=mesh(new THREE.BoxGeometry(.2,2.05,.1),M.emerald,.14,0,.005); hinge.add(band);
-  [.55,.32,.09].forEach((y,i)=>hinge.add(mesh(new THREE.BoxGeometry(.78-i*.14,.075,.012),i?M.std(0x333333,.5):M.gold,.88,y,.055)));
+  [.55,.32,.09].forEach((y,i)=>hinge.add(mesh(new THREE.BoxGeometry(.78-i*.14,.075,.012),i?M.std(0xf2f2ea,.5):M.gold,.88,y,.055)));
   g.add(hinge);
   const spine=mesh(new THREE.CylinderGeometry(.11,.11,2.05,24),M.std(0x16213a,.4),-.78,0,0); g.add(spine);
   g.rotation.set(.08,-.35,.03);
@@ -572,11 +581,11 @@ function buildContact(){
 
 const world=new THREE.Group(); scene.add(world);
 const DEFS=[
- ['projects',buildProjects,-6.5,-.55,-.6,1.55],
- ['experience',buildBook,-3.25,-.75,.7,1.75],
- ['credentials',buildTrophy,0,-.35,-.9,1.9],
- ['skills',buildSkills,3.25,-.6,.65,1.8],
- ['contact',buildContact,6.5,-.45,-.5,1.8],
+ ['projects',buildProjects,-6.0,-.95,-.6,1.55],
+ ['experience',buildBook,-3.0,-1.0,.7,1.75],
+ ['credentials',buildTrophy,0,-.75,-.9,1.9],
+ ['skills',buildSkills,3.0,-1.0,.65,1.8],
+ ['contact',buildContact,6.0,-.85,-.5,1.8],
 ];
 const items=DEFS.map(([name,obj,x,y,z,labelY],i)=>{
   obj.position.set(x,y,z); obj.userData={panel:name,baseY:y,phase:i*1.37,labelY,scale:1,target:1};
@@ -586,17 +595,17 @@ const items=DEFS.map(([name,obj,x,y,z,labelY],i)=>{
 });
 
 /* camera fit + orbit */
-let az=0,pol=1.12,tAz=0,tPol=1.12,dist=15.5;
+let az=0,pol=1.02,tAz=0,tPol=1.02,dist=15.5;
 function fit(){
   const a=innerWidth/innerHeight;
   camera.aspect=a;
   camera.fov=a<.8?50:42;
   const v=THREE.MathUtils.degToRad(camera.fov);
   const h=2*Math.atan(Math.tan(v/2)*a);
-  const needW=(a<.8?5.6:8.6)/Math.tan(h/2);
+  const needW=(a<.8?6.6:8.2)/Math.tan(h/2);
   const needH=4.4/Math.tan(v/2);
   dist=THREE.MathUtils.clamp(Math.max(needW,needH,13.5),13.5,30);
-  world.scale.setScalar(a<.8?.62:a<1.15?.82:1);
+  world.scale.setScalar(a<.8?.58:a<1.15?.8:1);
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth,innerHeight);
 }
@@ -615,7 +624,7 @@ wrap.addEventListener('pointermove',e=>{
   if(dragging){
     const dx=e.clientX-sx,dy=e.clientY-sy; moved+=Math.abs(dx)+Math.abs(dy);
     tAz=THREE.MathUtils.clamp(tAz-dx*.0032,-.55,.55);
-    tPol=THREE.MathUtils.clamp(tPol-dy*.0022,.86,1.34);
+    tPol=THREE.MathUtils.clamp(tPol-dy*.0022,.82,1.22);
     sx=e.clientX;sy=e.clientY;lastTouch=performance.now();
   }else if(e.pointerType==='mouse'){
     const p=pick(e);
@@ -637,13 +646,13 @@ function animate(){
   az+=(tAz+driftAz-az)*.055; pol+=(tPol+driftPol-pol)*.055;
   camera.position.set(
     Math.sin(pol)*Math.sin(az)*dist,
-    Math.cos(pol)*dist+.6,
+    Math.cos(pol)*dist+.9,
     Math.sin(pol)*Math.cos(az)*dist);
-  camera.lookAt(0,.15,0);
+  camera.lookAt(0,.8,0);
 
   items.forEach(({obj,label},i)=>{
     const u=obj.userData;
-    obj.position.y=u.baseY+Math.sin(t*1.15+u.phase)*.13;
+    obj.position.y=u.baseY+Math.sin(t*1.15+u.phase)*.07;
     u.scale+=(u.target-u.scale)*.1; obj.scale.setScalar(u.scale);
     if(u.panel==='skills'){obj.rotation.y=t*.45;const c=obj.getObjectByName('core');if(c){c.rotation.y=-t*.8;c.rotation.x=t*.35}}
     if(u.panel==='projects')obj.rotation.y=Math.sin(t*.5+u.phase)*.14;
@@ -653,7 +662,7 @@ function animate(){
     /* project label */
     v3.setFromMatrixPosition(obj.matrixWorld); v3.y+=u.labelY*world.scale.y*u.scale+.55;
     v3.project(camera);
-    const x=THREE.MathUtils.clamp((v3.x*.5+.5)*innerWidth,62,innerWidth-62);
+    const x=THREE.MathUtils.clamp((v3.x*.5+.5)*innerWidth,70,innerWidth-70);
     const y=THREE.MathUtils.clamp((-v3.y*.5+.5)*innerHeight,90,innerHeight-110);
     label.style.transform=`translate(${x}px,${y}px) translate(-50%,0)`;
   });
